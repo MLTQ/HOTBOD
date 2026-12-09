@@ -339,6 +339,11 @@ INDEX_HTML = r"""<!DOCTYPE html>
   .leg-grad { height: 10px; border-radius: 4px; margin: 5px 0 3px; border: 1px solid rgba(255,255,255,0.18); }
   .leg-labels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--muted); }
 
+  .leaflet-bottom.leaflet-left { left: 356px; bottom: 12px; }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important; color: var(--text) !important;
+    border-color: var(--border) !important;
+  }
   .leaflet-control-attribution { background: rgba(7,11,19,0.75) !important; color: #6e85a4 !important; font-size: 10px !important; }
   .leaflet-control-attribution a { color: #8cb2db !important; }
 </style>
@@ -458,9 +463,14 @@ let laRasterOverlay = null;
 
 const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([39.0, -97.0], 4);
 L.control.zoom({ position: 'bottomleft' }).addTo(map);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-  maxZoom: 19,
-  attribution: '&copy; OpenStreetMap &copy; CARTO · Data: EarthScope, SCEDC, NGL, NOAA NCEI'
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 16,
+  attribution: 'Tiles &copy; Esri · Data: EarthScope, SCEDC, NGL, NOAA NCEI'
+}).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 16,
+  pane: 'overlayPane',
+  opacity: 0.72
 }).addTo(map);
 
 const grpSeis = L.layerGroup().addTo(map);
@@ -694,10 +704,10 @@ function drawAzimuthPolar(obs) {
     ctx.fill();
   });
 
-  ctx.fillStyle = '#9ab4d2'; ctx.font = '10px monospace'; ctx.textAlign = 'left';
-  ctx.fillText('Inside ring = EARLY (Fast/Rigid)', 8, 14);
-  ctx.textAlign = 'right';
-  ctx.fillText('Outside = LATE (Slow/Soft)', W - 8, 14);
+  ctx.fillStyle = '#5ceeff'; ctx.font = '600 10px monospace'; ctx.textAlign = 'left';
+  ctx.fillText('● Inside: Early (Fast)', 8, 14);
+  ctx.fillStyle = '#ff9460'; ctx.textAlign = 'right';
+  ctx.fillText('● Outside: Late (Slow)', W - 8, 14);
 }
 
 function inspectSeismic(s) {
