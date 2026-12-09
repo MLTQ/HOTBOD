@@ -21,6 +21,7 @@ hotbod-quake = "hotbod.seismic_global:main"
 hotbod-stack = "hotbod.multiquake_stack:main"
 hotbod-conus = "hotbod.conus_tide_gravity:main"
 hotbod-urban = "hotbod.ambient_noise:main"
+hotbod-regions = "hotbod.regional_engine:main"
 hotbod-explorer = "hotbod.explorer:main"
 
 [build-system]
