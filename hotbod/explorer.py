@@ -157,7 +157,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>HOTBOD v0.3 · Multi-Region High-Fidelity Subsurface Anomaly Explorer</title>
+<title>HOTBOD v0.4 · Multi-Region + 16m Dark-Fiber DAS Explorer</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -186,12 +186,13 @@ INDEX_HTML = r"""<!DOCTYPE html>
   }
   #region-bar {
     top: 14px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 6px; padding: 6px 8px; align-items: center;
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 5px;
+    padding: 6px 8px; align-items: center; max-width: calc(100vw - 728px);
   }
   .reg-btn {
-    padding: 6px 12px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em;
+    padding: 5px 9px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em;
     background: rgba(18, 28, 45, 0.75); border: 1px solid var(--border);
-    border-radius: 7px; color: var(--muted); cursor: pointer; transition: all 0.14s;
+    border-radius: 6px; color: var(--muted); cursor: pointer; transition: all 0.14s; white-space: nowrap;
   }
   .reg-btn:hover { color: #fff; border-color: var(--cyan); }
   .reg-btn.active {
