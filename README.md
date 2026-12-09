@@ -1,42 +1,36 @@
 # HOTBOD
 
-**Whole-Earth Motion Amplification, Solid Earth Body Tide Residuals, and Seismic Subsurface Anomaly Detection.**
+**Whole-Earth Motion Amplification, Solid Earth Body Tide Residuals, and Over-Constrained Multi-Modal Subsurface Anomaly Detection.**
 
 > *"Imagine a spot of superglue on a balloon — now flick the balloon and watch the deflection of the rigid superglue spot versus the elastic balloon."*
 
-HOTBOD turns public global geodetic (5-minute GNSS/GPS `Z` streams) and broadband seismic (`LHZ` / `BHZ`) data into **extreme motion-amplified 3D Earth visualizations** and **subsurface stiffness/density tomography maps**.
+HOTBOD fuses **multi-quake broadband seismic tomography**, **5-minute GNSS/GPS `M₂` lunar body-tide residuals**, **NOAA 4 km Isostatic Residual Gravity**, and **urban high-frequency ambient-noise cross-correlation** into both **1080p 60 fps motion-amplified 3D Earth videos** and an **interactive zoomable flat-map anomaly explorer**.
 
-## Modules
-
-1. **`hotbod.body_tide` — Solid Earth Body Tide & Measured `M₂+O₁` GPS Residual**
-   - Pulls 2025 full-year 5-minute kinematic vertical (`Z`) GPS archives from the [Nevada Geodetic Laboratory (NGL)](https://geodesy.unr.edu/) across ~180 globally distributed stations.
-   - Extracts the purely lunar **`M₂` (12.4206 h)** and **`O₁` (25.8193 h)** unmodeled tidal residuals (decoupled from GPS orbital/solar `K₁`/`S₂` artifacts) at sub-millimeter precision (`~0.1 mm`).
-   - Renders a synchronized **side-by-side 1080p 60 fps dual-globe video**: the 1D IERS lunar/solar Solid Earth Body Tide (`±30 cm`, `×3.5M` gain) next to the measured unmodeled `M₂+O₁` residual field (`±1 mm`, `×550M` gain).
-
-2. **`hotbod.seismic_tomo` — Dense Continental Seismic Wavefront "Superglue & Soft-Spot" Tomography**
-   - Pulls dense North American EarthScope broadband (`LHZ`) waveforms during a major teleseismic wave pass (default: 2025 Kamchatka Peninsula M8.8).
-   - Measures real local **Rayleigh-wave phase-velocity anomalies** (`δc/c` via Eikonal travel-time gradients) and **local crust amplification anomalies** — separating rigid cratonic / batholith provinces ("superglue spots") from soft sedimentary basins and hot volcanic zones (e.g., Yellowstone / Snake River Plain / Basin & Range / Central Valley).
-   - Outputs both a publication-grade 2-panel tomography map and a zoomed 1080p 60 fps motion-amplified 3D wavefront video over North America.
-
-3. **`hotbod.seismic_global` — Global Motion-Amplified Earth (Earthquake Ringing)**
-   - Pulls ~300 global EarthScope `LHZ` stations, calibrates instrument counts to vertical ground displacement (meters), fits weighted biharmonic-regularized spherical harmonics (`L = 24`), and renders a 1080p 60 fps motion-amplified wobbling Earth (`×220,000,000` gain) with an undeformed `R₀` reference ring.
-
-## Quickstart
-
-Requires Python 3.11+, [`uv`](https://docs.astral.sh/uv/), hardware OpenGL (EGL), and `ffmpeg` (`libx264`).
+## Interactive Flat-Map Anomaly Explorer (`hotbod-explorer`)
 
 ```bash
-# 1. Dual-Globe Solid Earth Body Tide vs. Measured GPS M2+O1 Residual
-uv run hotbod-tide --stills          # fast preview stills
-uv run hotbod-tide                   # full 1080p 60fps MP4 -> output/hotbod_body_tide.mp4
+uv run hotbod-explorer
+# Opens local server at http://127.0.0.1:8765
+```
 
-# 2. Dense North America Seismic "Superglue & Soft-Spot" Tomography + Video
-uv run hotbod-tomo                   # tomography map + 1080p 60fps wavefront video
+- **Over-Constrained Multi-Quake Stacked Error Engine (`hotbod-stack --n-quakes 100`)**: Stacks azimuthally balanced M6.7+ earthquakes from all 8 compass octants across CONUS EarthScope `LHZ` stations via array-stacked cross-correlation and Eikonal tomography (`δc/c`, `δA`, `t-statistic`, and directional boundary scatter). Click any station to view its **Azimuthal Earthquake Error Polar Rose**.
+- **Dense CONUS GPS `M₂` Tidal Residual + NOAA 4 km Isostatic Gravity (`hotbod-conus`)**: Solves 240+ CONUS NGL 5-minute `IGS20/kenv` GPS stations for unmodeled lunar `M₂` (12.4206 h) body-tide residuals (`>3σ` detections) alongside NOAA NCEI 4 km Isostatic Residual Gravity (`isores.bin`, exposing the Midcontinent Rift, batholiths, and basins).
+- **Los Angeles Urban Ambient-Noise & Subway-Tunnel Truth Calibrator (`hotbod-urban`)**: Cross-correlates synchronous 100 Hz Caltech SCEDC (`CI`) `HHZ` stations across Greater Los Angeles (`1.8–7.1 s` shallow basin velocity + `0.8–4.2 Hz` urban site response) overlaid with known **LA Metro subway tunnel tracks** and a live Fresnel-wavelength resolution budget.
+- **Live Joint HOTBOD Anomaly Sliders**: Re-blend seismic speed, site amplification, GPS `M₂` tidal residual, and gravity weights plus statistical `σ` confidence gating in real time.
 
-# 3. Global M8.8 Earthquake Wobbling Earth Video
+## 3D Motion-Amplified Earth Video Modules
+
+```bash
+# Dual-globe Solid Earth Body Tide (±30 cm, ×3.5M) vs. Measured M2+O1 GPS Residual (±1 mm, ×950M)
+uv run hotbod-tide
+
+# Dense North America Rayleigh Wavefront Pass + 2-Panel Eikonal Tomography Map
+uv run hotbod-tomo
+
+# Global M8.8 Earthquake Wobbling Earth (×220M Gain)
 uv run hotbod-quake
 ```
 
 ## Physics & Scale Limits
 
-See [`docs/physics.md`](docs/physics.md) for the mathematical breakdown of tidal strain scaling (`~3×10⁻⁸`), the borehole cavity effect, and why combining **GNSS body-tide residuals + broadband seismic tomography + gravity anomalies** spans scales from mantle superplumes down to regional mineral provinces — and what high-frequency modalities (DAS / MASW / microgravity) are needed for shallow tunnels and cavities.
+See [`docs/physics.md`](docs/physics.md) for the mathematical breakdown of tidal strain scaling (`~3×10⁻⁸`), the borehole cavity effect, and how wavelength scales from mantle/craton structure (`50 s` teleseismic) → basins & mineral provinces (`2–10 s` ambient noise + gravity) → subway tunnels & missile silos (`15–50 Hz` local arrays / urban dark-fiber DAS).

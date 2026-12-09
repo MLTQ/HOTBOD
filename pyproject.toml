@@ -18,6 +18,10 @@ dependencies = [
 hotbod-tide = "hotbod.body_tide:main"
 hotbod-tomo = "hotbod.seismic_tomo:main"
 hotbod-quake = "hotbod.seismic_global:main"
+hotbod-stack = "hotbod.multiquake_stack:main"
+hotbod-conus = "hotbod.conus_tide_gravity:main"
+hotbod-urban = "hotbod.ambient_noise:main"
+hotbod-explorer = "hotbod.explorer:main"
 
 [build-system]
 requires = ["hatchling"]
