@@ -73,6 +73,17 @@ REGIONS: dict[str, RegionSpec] = {
         cov_km=240.0, smooth_dt=1.4, smooth_amp=2.0, smooth_gps=2.2,
         has_noaa_gravity=True, default_zoom=4,
     ),
+    "california": RegionSpec(
+        key="california",
+        name="California Ultra-HD (NOTA GPS + SCEDC/NCEDC + 4 km Grav)",
+        lat_min=32.4, lat_max=42.1, lon_min=-124.5, lon_max=-114.1,
+        grid_rows=240, grid_cols=240,
+        fdsn_urls=("https://service.earthscope.org", "https://service.scedc.caltech.edu", "https://service.ncedc.org"),
+        min_sta_deg=0.22, max_seismic=260, n_quakes=24,
+        min_gps_deg=0.18, max_gps=520,
+        cov_km=110.0, smooth_dt=0.65, smooth_amp=0.95, smooth_gps=0.75,
+        has_noaa_gravity=True, default_zoom=6,
+    ),
     "germany": RegionSpec(
         key="germany",
         name="Germany & Central Europe",
@@ -110,6 +121,17 @@ CALIBRATION_LANDMARKS: dict[str, list[dict[str, Any]]] = {
         {"name": "Carlin Gold Trend (Nevada)", "kind": "ore", "lat": 40.9100, "lon": -116.3500, "note": "Deep crustal fault-controlled gold belt on western craton boundary."},
         {"name": "Yellowstone Caldera & Magma Reservoir", "kind": "volcanic", "lat": 44.4280, "lon": -110.5885, "note": "Textbook slow/hot upper-crustal low-velocity & low-gravity anomaly."},
         {"name": "Cheyenne Mountain Complex (Granite Calibration Ref)", "kind": "bunker_ref", "lat": 38.7443, "lon": -104.8464, "note": "Excavated inside rigid Pikes Peak granite batholith (~300m scale; requires >15 Hz local array)."},
+    ],
+    "california": [
+        {"name": "Caltech Ridgecrest 8m Dark-Fiber DAS Array", "kind": "bunker_ref", "lat": 35.6510, "lon": -117.7180, "note": "9.2 km live dark-fiber telecom DAS (8–16 m channel spacing, 250 Hz, 10–35 m shallow resolution!)."},
+        {"name": "LBNL Imperial Valley 4m Dark-Fiber DAS", "kind": "volcanic", "lat": 33.0050, "lon": -115.5250, "note": "28 km DOE/LBNL dark-fiber geothermal DAS array over the Salton Trough / Brawley Seismic Zone."},
+        {"name": "Long Valley Supervolcano Caldera", "kind": "volcanic", "lat": 37.7000, "lon": -118.8700, "note": "Classic deep low-density (-45 mGal) + slow upper-crust magma reservoir anomaly."},
+        {"name": "The Geysers / Clear Lake Geothermal Field", "kind": "volcanic", "lat": 38.7800, "lon": -122.7600, "note": "World's largest geothermal steam field over a shallow silicic magma intrusion."},
+        {"name": "Mother Lode / Sierra Foothills Ultramafic Gold Belt", "kind": "ore", "lat": 38.0000, "lon": -120.4000, "note": "Dense ophiolite / ultramafic suture zone & historic California gold mineralization belt."},
+        {"name": "Coso Geothermal & Volcanic Field", "kind": "volcanic", "lat": 36.0200, "lon": -117.8100, "note": "Active shallow crustal magma/geothermal anomaly just north of Ridgecrest."},
+        {"name": "Lava Beds / Medicine Lake Basalt Caves", "kind": "cave", "lat": 41.7120, "lon": -121.5080, "note": "Over 800 mapped volcanic lava tube caves across a Quaternary shield volcano."},
+        {"name": "Moaning & Mercer Karst Caverns (Sierra Marble Belt)", "kind": "cave", "lat": 38.0750, "lon": -120.4700, "note": "Calaveras marble karst cave systems embedded in the Sierra Foothills metamorphic belt."},
+        {"name": "San Joaquin / Central Valley Deep Sedimentary Trough", "kind": "basin", "lat": 36.1000, "lon": -119.6500, "note": "Thick low-velocity alluvium & major groundwater subsidence zone tracked by NOTA GPS."},
     ],
     "germany": [
         {"name": "Swabian Jura Karst & Blauhöhle Cave System", "kind": "cave", "lat": 48.4160, "lon": 9.7840, "note": "Extensive Jurassic limestone karst plateau and deep phreatic cave network."},
@@ -618,7 +640,8 @@ def detect_target_anomalies(
     rr, cc = np.where(loc_max)
     order = np.argsort(-abs_s[rr, cc])
 
-    min_sep = 1.6 if spec.key != "germany" else 0.75
+    min_sep = 0.65 if spec.key in ("germany", "california") else 1.6
+    max_targets = 16 if spec.key == "california" else max_targets
     targets: list[dict[str, Any]] = []
     landmarks = CALIBRATION_LANDMARKS.get(spec.key, [])
 
@@ -677,10 +700,11 @@ def solve_region(region_key: str) -> dict[str, Any]:
     grav_hp: np.ndarray | None = None
     if spec.has_noaa_gravity:
         grav_mgal = load_conus_isostatic_gravity(glat_1d, glon_1d)
-        # 60 km Gaussian high-pass filter isolates compact buried density bodies!
+        # High-pass filter isolates compact buried density bodies!
+        # ~18 km cutoff on California Ultra-HD (4 km pixels), ~60 km on CONUS
         filled = np.where(np.isfinite(grav_mgal), grav_mgal, 0.0)
         w_mask = np.isfinite(grav_mgal).astype(np.float32)
-        sigma_px = 4.2  # ~60 km on 180x360 CONUS grid
+        sigma_px = 4.5 if spec.key == "california" else 4.2
         smooth_g = ndimage.gaussian_filter(filled, sigma=sigma_px) / np.maximum(ndimage.gaussian_filter(w_mask, sigma=sigma_px), 1e-4)
         grav_hp = np.where(np.isfinite(grav_mgal), grav_mgal - smooth_g, np.nan).astype(np.float32)
 

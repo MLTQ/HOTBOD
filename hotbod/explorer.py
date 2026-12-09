@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 
 from .ambient_noise import run_la_ambient_noise
+from .das_ridgecrest import fetch_ridgecrest_das
 from .geo import OUTPUT_DIR
 from .regional_engine import REGIONS, solve_region
 
@@ -110,7 +111,7 @@ def export_region_json(region_key: str) -> dict[str, Any]:
 
 def build_explorer_bundle(regions: list[str] | None = None) -> Path:
     EXPLORER_DIR.mkdir(parents=True, exist_ok=True)
-    reg_keys = regions or ["conus", "germany", "china"]
+    reg_keys = regions or ["conus", "california", "germany", "china"]
 
     manifest_regions = []
     for rk in reg_keys:
@@ -133,9 +134,21 @@ def build_explorer_bundle(regions: list[str] | None = None) -> Path:
         "la_tunnels": json.loads(str(la["tunnels_json"])),
     }
     (EXPLORER_DIR / "la_urban.json").write_text(json.dumps(la_payload, separators=(",", ":")), encoding="utf-8")
+
+    # Export real Caltech Ridgecrest 16m Dark-Fiber DAS dataset
+    das = fetch_ridgecrest_das(stride=2)
+    das_payload = {
+        "dx_m": float(das["dx_m"]),
+        "length_km": float(das["length_km"]),
+        "n_channels": int(das["n_channels"]),
+        "channels": json.loads(str(das["channels_json"])),
+        "targets": json.loads(str(das["targets_json"])),
+    }
+    (EXPLORER_DIR / "das_ridgecrest.json").write_text(json.dumps(das_payload, separators=(",", ":")), encoding="utf-8")
+
     (EXPLORER_DIR / "manifest.json").write_text(json.dumps({"regions": manifest_regions}, indent=2), encoding="utf-8")
     (EXPLORER_DIR / "index.html").write_text(INDEX_HTML, encoding="utf-8")
-    print(f"HOTBOD v0.3 Multi-Region Explorer built at {EXPLORER_DIR / 'index.html'}")
+    print(f"HOTBOD v0.4 Multi-Region + Dark-Fiber DAS Explorer built at {EXPLORER_DIR / 'index.html'}")
     return EXPLORER_DIR
 
 
@@ -325,14 +338,16 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
 <div id="region-bar" class="panel">
   <button class="reg-btn active" data-region="conus">USA (CONUS)</button>
+  <button class="reg-btn" data-region="california" style="color:#6ceeff;border-color:rgba(62,226,255,0.45);">CALIFORNIA ULTRA-HD</button>
   <button class="reg-btn" data-region="germany">GERMANY / EU</button>
   <button class="reg-btn" data-region="china">CHINA / E. ASIA</button>
-  <button class="reg-btn" id="btn-la-jump" style="color:#ffe14d;border-color:rgba(255,225,77,0.4);">LA SUBWAY TRUTH</button>
+  <button class="reg-btn" id="btn-la-jump" style="color:#ffe14d;border-color:rgba(255,225,77,0.4);">LA SUBWAY</button>
+  <button class="reg-btn" id="btn-das-jump" style="color:#ff78b8;border-color:rgba(244,92,160,0.55);">RIDGECREST 16m DAS</button>
 </div>
 
 <div id="left-dock" class="panel">
   <div class="dock-header">
-    <div class="brand">HOT<span>BOD</span> <span style="font-size:11px;color:var(--cyan);font-weight:600;">v0.3</span></div>
+    <div class="brand">HOT<span>BOD</span> <span style="font-size:11px;color:var(--cyan);font-weight:600;">v0.4</span></div>
     <div class="subtitle" id="reg-subtitle">Loading high-fidelity multi-region data...</div>
     <div class="stats-row">
       <div class="stat-chip"><div class="stat-val" id="st-quakes">--</div><div class="stat-lbl">Quakes</div></div>
@@ -438,6 +453,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <script>
 const regionCache = {};
 let LA_DATA = null;
+let DAS_DATA = null;
 let REG = null;
 let activeRegion = 'conus';
 let activeLayer = 'joint';
@@ -449,7 +465,7 @@ const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([38
 L.control.zoom({ position: 'bottomleft' }).addTo(map);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
   maxZoom: 16,
-  attribution: 'Tiles &copy; Esri · Data: EarthScope, BGR Germany, GEOFON, SCEDC, NGL, NOAA NCEI'
+  attribution: 'Tiles &copy; Esri · Data: EarthScope, BGR Germany, GEOFON, SCEDC/DAS, NCEDC, NGL, NOAA NCEI'
 }).addTo(map);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
   maxZoom: 16, pane: 'overlayPane', opacity: 0.72
@@ -462,6 +478,7 @@ const grpGps = L.layerGroup().addTo(map);
 const grpTunnels = L.layerGroup().addTo(map);
 const grpRays = L.layerGroup();
 const grpLaSta = L.layerGroup().addTo(map);
+const grpDas = L.layerGroup().addTo(map);
 
 function cmapDiverging(t) {
   t = Math.max(-1, Math.min(1, t));
@@ -722,6 +739,60 @@ function inspectLaStation(s) {
   `;
 }
 
+function drawDasWaveform(samples) {
+  const cvs = document.getElementById('das-wave-canvas');
+  if (!cvs || !samples) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = cvs.clientWidth, H = cvs.clientHeight;
+  cvs.width = W * dpr; cvs.height = H * dpr;
+  const ctx = cvs.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(110,145,188,0.22)';
+  ctx.beginPath(); ctx.moveTo(0, H/2); ctx.lineTo(W, H/2); ctx.stroke();
+  ctx.beginPath();
+  samples.forEach((v, i) => {
+    const x = (i / (samples.length - 1)) * W;
+    const y = H/2 - v * (H * 0.42);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = '#ff6fb4';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+}
+
+function inspectDasChannel(ch) {
+  document.getElementById('drawer-title').textContent = `16m DARK-FIBER DAS · CH ${ch.ch}`;
+  document.getElementById('inspector-body').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <span style="font-family:var(--mono);color:var(--muted);">${ch.lat.toFixed(5)}°, ${ch.lon.toFixed(5)}° · ${(ch.dist_m/1000).toFixed(2)} km</span>
+      <span class="badge ${ch.anom_z >= 0.7 ? 'badge-soft' : 'badge-rigid'}">ANOM ${ch.anom_z>=0?'+':''}${ch.anom_z}σ</span>
+    </div>
+    <div class="kv-grid">
+      <div class="kv"><div class="kv-k">8–18 Hz (10–35m Shallow)</div><div class="kv-v" style="color:#ff6fb4;">${ch.hf_db>=0?'+':''}${ch.hf_db} dB</div></div>
+      <div class="kv"><div class="kv-k">3–8 Hz (30–100m Depth)</div><div class="kv-v" style="color:#ffb84d;">${ch.mf_db>=0?'+':''}${ch.mf_db} dB</div></div>
+      <div class="kv"><div class="kv-k">1–3 Hz (100–300m Depth)</div><div class="kv-v" style="color:#5ceeff;">${ch.lf_db>=0?'+':''}${ch.lf_db} dB</div></div>
+      <div class="kv"><div class="kv-k">Lateral Scattering</div><div class="kv-v">${ch.scatter}</div></div>
+    </div>
+    <div class="sec-title" style="margin-top:6px;">Real 250 Hz Fiber Strain (M5.8 Lone Pine EQ, 3–8 Hz)</div>
+    <canvas id="das-wave-canvas" style="width:100%;height:96px;display:block;background:rgba(8,14,24,0.85);border:1px solid var(--border);border-radius:7px;"></canvas>
+    <div class="sec-title" style="margin-top:8px;">Full 9.1 km Dark-Fiber Wavefield Waterfall</div>
+    <a href="ridgecrest_das_waterfall.png" target="_blank" title="Open full-resolution DAS waterfall">
+      <img src="ridgecrest_das_waterfall.png" style="width:100%;border-radius:7px;border:1px solid var(--border);margin-top:3px;" />
+    </a>
+    <div class="res-box">
+      <b>Real Meter-Scale Subsurface Imaging:</b> Caltech/SCEDC 9.1 km dark telecom fiber (<b>16 m spacing, 250 Hz</b>). At 8–18 Hz, surface-wave half-wavelength drops to <b>10–35 m</b> — directly resolving individual buried fault strands, alluvial channels, and shallow voids (see sharp trapped-wave streak at <b>4.65 km</b>!).
+    </div>
+  `;
+  requestAnimationFrame(() => drawDasWaveform(ch.wave));
+}
+
+function showDasOverview() {
+  if (!DAS_DATA) return;
+  const best = DAS_DATA.channels.reduce((a, b) => (b.anom_z > a.anom_z ? b : a), DAS_DATA.channels[0]);
+  inspectDasChannel(best);
+}
+
 function showTargetsList() {
   if (!REG) return;
   document.getElementById('drawer-title').textContent = `Cued Targets · ${REG.name}`;
@@ -844,19 +915,51 @@ async function init() {
       .addTo(grpLaSta);
   });
 
+  const dasRes = await fetch('das_ridgecrest.json');
+  DAS_DATA = await dasRes.json();
+  const chs = DAS_DATA.channels;
+  for (let i = 0; i < chs.length - 1; i++) {
+    const c0 = chs[i], c1 = chs[i + 1];
+    const z = c0.anom_z;
+    const col = z > 1.0 ? '#ff4da6' : (z > 0.3 ? '#ffa64d' : (z < -0.5 ? '#3ee2ff' : '#80a8d8'));
+    L.polyline([[c0.lat, c0.lon], [c1.lat, c1.lon]], { color: col, weight: 6, opacity: 0.92 })
+      .bindTooltip(`<b>16m DAS Ch ${c0.ch}</b> (${(c0.dist_m/1000).toFixed(2)} km)<br/>8–18 Hz: ${c0.hf_db>=0?'+':''}${c0.hf_db} dB · Scatter: ${c0.scatter} · Anom: ${z>=0?'+':''}${z}σ`)
+      .on('click', () => inspectDasChannel(c0))
+      .addTo(grpDas);
+  }
+  DAS_DATA.targets.forEach(t => {
+    const icon = L.divIcon({
+      className: 'target-icon', iconSize: [52, 38], iconAnchor: [26, 14],
+      html: `<div class="target-ring soft" style="border-color:#ff52a8;"><div class="target-dot"></div></div><div style="color:#ff86c4">${t.id}</div>`
+    });
+    L.marker([t.lat, t.lon], { icon })
+      .bindTooltip(`<b>${t.id} (METER-SCALE DAS HIT)</b><br/>${(t.dist_m/1000).toFixed(2)} km · 8–18 Hz ${t.hf_db>=0?'+':''}${t.hf_db} dB · Scatter ${t.scatter}`)
+      .on('click', () => {
+        const nearest = chs.reduce((a, b) => Math.abs(b.dist_m - t.dist_m) < Math.abs(a.dist_m - t.dist_m) ? b : a, chs[0]);
+        inspectDasChannel(nearest);
+      })
+      .addTo(grpDas);
+  });
+
   await loadRegion('conus', false);
 }
 
 // Wire controls
 document.querySelectorAll('.reg-btn[data-region]').forEach(b => b.addEventListener('click', () => loadRegion(b.dataset.region, true)));
 document.getElementById('btn-la-jump').addEventListener('click', async () => {
-  if (activeRegion !== 'conus') await loadRegion('conus', false);
+  if (activeRegion !== 'california') await loadRegion('california', false);
   setActiveLayer('la_urban');
   document.getElementById('chk-tunnels').checked = true;
   document.getElementById('chk-rays').checked = true;
   if (!map.hasLayer(grpTunnels)) map.addLayer(grpTunnels);
   if (!map.hasLayer(grpRays)) map.addLayer(grpRays);
   map.flyTo([34.045, -118.29], 11, { duration: 1.0 });
+});
+document.getElementById('btn-das-jump').addEventListener('click', async () => {
+  if (activeRegion !== 'california') await loadRegion('california', false);
+  setActiveLayer('grav_hp_mgal');
+  map.flyTo([35.651, -117.715], 13, { duration: 1.0 });
+  showDasOverview();
 });
 
 document.querySelectorAll('.layer-btn').forEach(b => b.addEventListener('click', () => setActiveLayer(b.dataset.layer)));
@@ -908,7 +1011,7 @@ def serve_explorer(port: int = 8765) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build & serve the HOTBOD v0.3 Multi-Region Explorer")
-    ap.add_argument("--regions", nargs="+", default=["conus", "germany", "china"], choices=list(REGIONS.keys()))
+    ap.add_argument("--regions", nargs="+", default=["conus", "california", "germany", "china"], choices=list(REGIONS.keys()))
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--build-only", action="store_true")
     args = ap.parse_args()
