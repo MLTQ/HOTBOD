@@ -25,6 +25,7 @@ hotbod-urban = "hotbod.ambient_noise:main"
 hotbod-regions = "hotbod.regional_engine:main"
 hotbod-das = "hotbod.das_ridgecrest:main"
 hotbod-imperial-das = "hotbod.das_imperial:main"
+hotbod-insar = "hotbod.insar:main"
 hotbod-explorer = "hotbod.explorer:main"
 
 [build-system]

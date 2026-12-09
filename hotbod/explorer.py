@@ -28,8 +28,9 @@ import numpy as np
 from .ambient_noise import run_la_ambient_noise
 from .das_imperial import process_imperial_valley_das
 from .das_ridgecrest import fetch_ridgecrest_das
-from .fusion_metric import compute_fused_void_index
+from .fusion_metric import compute_fused_void_index, robust_z
 from .geo import OUTPUT_DIR
+from .insar import build_insar_explorer_assets, sample_statewide_insar_onto_grid
 from .regional_engine import REGIONS, solve_region
 
 EXPLORER_DIR = OUTPUT_DIR / "explorer"
@@ -62,6 +63,14 @@ def export_region_json(region_key: str) -> dict[str, Any]:
     targets = json.loads(str(sol["targets_json"]))
     landmarks = json.loads(str(sol["landmarks_json"]))
 
+    # Sample live 100m California Sentinel-1 InSAR onto the California grid for 5-modality VDI fusion!
+    has_insar = region_key == "california"
+    z_insar = None
+    if has_insar:
+        insar_disp, insar_hp = sample_statewide_insar_onto_grid(glat_1d, glon_1d)
+        # Negative high-pass InSAR (subsidence bowl) -> negative z_insar -> positive void evidence in VDI!
+        z_insar = robust_z(0.60 * insar_hp + 0.40 * insar_disp, cov_mask)
+
     # Compute unified HOTBOD Fused Void & Deflection Error Index (VDI) + Multi-Modal Concordance C(x)
     vdi_grid, conc_grid = compute_fused_void_index(
         sol["z_speed"].astype(np.float32),
@@ -70,6 +79,10 @@ def export_region_json(region_key: str) -> dict[str, Any]:
         sol["z_scatter"].astype(np.float32),
         sol["z_grav"].astype(np.float32) if has_grav else None,
     )
+    if z_insar is not None:
+        # Blend orbital InSAR subsidence-bowl evidence where radar pixels exist!
+        insar_ok = np.isfinite(insar_hp)
+        vdi_grid = np.where(insar_ok, 0.72 * vdi_grid + 0.28 * (-z_insar), vdi_grid).astype(np.float32)
     # Enrich targets with concordance % and VDI polarity
     for t in targets:
         gi = int(np.clip(round((t["lat"] - glat_1d[0]) / (glat_1d[1] - glat_1d[0])), 0, len(glat_1d) - 1))
@@ -83,6 +96,7 @@ def export_region_json(region_key: str) -> dict[str, Any]:
         "center": [round(0.5 * (spec.lat_min + spec.lat_max), 3), round(0.5 * (spec.lon_min + spec.lon_max), 3)],
         "default_zoom": spec.default_zoom,
         "has_gravity": has_grav,
+        "has_insar": has_insar,
         "meta": {
             "n_quakes": int(sol["n_quakes"]),
             "n_shallow_quakes": int(sol["n_shallow_quakes"]),
@@ -115,6 +129,7 @@ def export_region_json(region_key: str) -> dict[str, Any]:
             "z_amp": pack_grid(sol["z_amp"], cov_mask, 2),
             "z_tide": pack_grid(sol["z_tide"], cov_mask, 2),
             "z_grav": pack_grid(sol["z_grav"], None, 2) if has_grav else None,
+            "z_insar": pack_grid(z_insar, cov_mask, 2) if z_insar is not None else None,
             "z_scatter": pack_grid(sol["z_scatter"], cov_mask, 2),
         },
         "seismic_stations": stations,
@@ -177,9 +192,12 @@ def build_explorer_bundle(regions: list[str] | None = None) -> Path:
     }
     (EXPLORER_DIR / "das_imperial.json").write_text(json.dumps(iv_payload, separators=(",", ":")), encoding="utf-8")
 
+    # Export live orbital Sentinel-1 InSAR assets (statewide CA + 100m LA & Ridgecrest patches + bowls)
+    build_insar_explorer_assets()
+
     (EXPLORER_DIR / "manifest.json").write_text(json.dumps({"regions": manifest_regions}, indent=2), encoding="utf-8")
     (EXPLORER_DIR / "index.html").write_text(INDEX_HTML, encoding="utf-8")
-    print(f"HOTBOD v0.5 Multi-Region + Dual Dark-Fiber DAS + Fused VDI Explorer built at {EXPLORER_DIR / 'index.html'}")
+    print(f"HOTBOD v0.6 Multi-Region + Dual DAS + 100m Sentinel-1 InSAR Explorer built at {EXPLORER_DIR / 'index.html'}")
     return EXPLORER_DIR
 
 
@@ -188,7 +206,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>HOTBOD v0.5 · Unified Fused Deflection Error &amp; Dual Dark-Fiber DAS Explorer</title>
+<title>HOTBOD v0.6 · Fused VDI + Dual Dark-Fiber DAS + 100m Orbital Sentinel-1 InSAR</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -376,11 +394,12 @@ INDEX_HTML = r"""<!DOCTYPE html>
   <button class="reg-btn" id="btn-la-jump" style="color:#ffe14d;border-color:rgba(255,225,77,0.4);">LA SUBWAY</button>
   <button class="reg-btn" id="btn-das-jump" style="color:#ff78b8;border-color:rgba(244,92,160,0.55);">RIDGECREST 16m DAS</button>
   <button class="reg-btn" id="btn-iv-jump" style="color:#52f2b4;border-color:rgba(66,232,156,0.55);">IMPERIAL 4m DAS</button>
+  <button class="reg-btn" id="btn-insar-jump" style="color:#ff944d;border-color:rgba(255,148,77,0.6);">100m ORBITAL InSAR</button>
 </div>
 
 <div id="left-dock" class="panel">
   <div class="dock-header">
-    <div class="brand">HOT<span>BOD</span> <span style="font-size:11px;color:var(--cyan);font-weight:600;">v0.5</span></div>
+    <div class="brand">HOT<span>BOD</span> <span style="font-size:11px;color:var(--cyan);font-weight:600;">v0.6</span></div>
     <div class="subtitle" id="reg-subtitle">Loading high-fidelity multi-region data...</div>
     <div class="stats-row">
       <div class="stat-chip"><div class="stat-val" id="st-quakes">--</div><div class="stat-lbl">Quakes</div></div>
@@ -418,6 +437,12 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <button class="layer-btn" data-layer="grav_mgal" id="btn-grav-full">
       <span class="layer-name">NOAA 4 km Isostatic Gravity</span><span class="layer-tag">FULL mGal</span>
     </button>
+    <button class="layer-btn" data-layer="insar_hp" id="btn-insar-hp">
+      <span class="layer-name">Sentinel-1 InSAR Local Bowls</span><span class="layer-tag">100 m HIGH-PASS</span>
+    </button>
+    <button class="layer-btn" data-layer="insar_full" id="btn-insar-full">
+      <span class="layer-name">Sentinel-1 InSAR Deflection</span><span class="layer-tag">2015–2026 mm</span>
+    </button>
     <button class="layer-btn" data-layer="la_urban" id="btn-la-layer">
       <span class="layer-name">LA Urban Ambient Velocity</span><span class="layer-tag">2–7 s km/s</span>
     </button>
@@ -445,6 +470,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
         <div class="slider-hdr"><span>High-Pass + Isostatic Gravity</span><span class="val" id="v-wg">0.35</span></div>
         <input type="range" id="w-grav" min="0" max="1" step="0.05" value="0.35" />
       </div>
+      <div class="slider-row" id="row-w-insar">
+        <div class="slider-hdr"><span>Sentinel-1 Orbital InSAR (100m)</span><span class="val" id="v-wi">0.30</span></div>
+        <input type="range" id="w-insar" min="0" max="1" step="0.05" value="0.30" />
+      </div>
     </div>
 
     <div class="sec-title">Display &amp; Concordance Gate</div>
@@ -469,6 +498,8 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <label class="check-lbl"><input type="checkbox" id="chk-gps" checked /> GPS (M₂ Z)</label>
       <label class="check-lbl"><input type="checkbox" id="chk-tunnels" checked /> LA Subways</label>
       <label class="check-lbl"><input type="checkbox" id="chk-rays" /> LA Noise Rays</label>
+      <label class="check-lbl"><input type="checkbox" id="chk-das" checked /> DAS Fibers</label>
+      <label class="check-lbl"><input type="checkbox" id="chk-insar-bowls" checked /> InSAR Bowls</label>
     </div>
   </div>
 </div>
@@ -492,18 +523,20 @@ const regionCache = {};
 let LA_DATA = null;
 let DAS_DATA = null;
 let IV_DATA = null;
+let INSAR_DATA = null;
 let REG = null;
 let activeRegion = 'conus';
 let activeLayer = 'joint';
 let jointMode = 'signed';
 let rasterOverlay = null;
 let laRasterOverlay = null;
+let insarOverlays = [];
 
 const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([38.5, -96.5], 4);
 L.control.zoom({ position: 'bottomleft' }).addTo(map);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
   maxZoom: 16,
-  attribution: 'Tiles &copy; Esri · Data: EarthScope, BGR Germany, GEOFON, SCEDC/DAS, NCEDC, NGL, NOAA NCEI'
+  attribution: 'Tiles &copy; Esri · Data: EarthScope, BGR, GEOFON, SCEDC/LBNL DAS, NGL, NOAA, CA DWR/TRE ALTAMIRA Sentinel-1 InSAR'
 }).addTo(map);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
   maxZoom: 16, pane: 'overlayPane', opacity: 0.72
@@ -517,6 +550,7 @@ const grpTunnels = L.layerGroup().addTo(map);
 const grpRays = L.layerGroup();
 const grpLaSta = L.layerGroup().addTo(map);
 const grpDas = L.layerGroup().addTo(map);
+const grpInsarBowls = L.layerGroup().addTo(map);
 
 function cmapDiverging(t) {
   t = Math.max(-1, Math.min(1, t));
@@ -549,7 +583,7 @@ function renderActiveCanvas() {
   const wa = parseFloat(document.getElementById('w-amp').value);
   const wt = parseFloat(document.getElementById('w-tide').value);
   const wg = REG.has_gravity ? parseFloat(document.getElementById('w-grav').value) : 0.0;
-  const wSum = Math.max(ws + wa + wt + wg, 0.01);
+  const wi = REG.has_insar ? parseFloat(document.getElementById('w-insar').value) : 0.0;
   const sigMin = parseFloat(document.getElementById('s-sigma').value);
   const concMin = parseFloat(document.getElementById('s-conc').value) / 100.0;
 
@@ -560,21 +594,24 @@ function renderActiveCanvas() {
       if (activeLayer === 'joint') {
         const zs = g.z_speed[srcR][c], za = g.z_amp[srcR][c], zt = g.z_tide[srcR][c];
         const zg = g.z_grav ? g.z_grav[srcR][c] : null;
+        const zi = g.z_insar ? g.z_insar[srcR][c] : null;
         const zsc = g.z_scatter[srcR][c] ?? 0;
         if (zs !== null || zg !== null) {
-          // Real-time concordance-gated Fused Deflection Error (VDI):
-          // Positive e = CAVE / VOID / SOFT (-speed, +amp, -grav, +tide)
-          const e_vel = -(zs ?? 0), e_def = (za ?? 0), e_grv = -(zg ?? 0);
+          // Real-time 5-modality concordance-gated Fused Deflection Error (VDI):
+          // Positive e = CAVE / VOID / SOFT (-speed, +amp, -grav, -insar, +tide)
+          const e_vel = -(zs ?? 0), e_def = (za ?? 0), e_grv = -(zg ?? 0), e_ins = -(zi ?? 0);
           const pol = Math.sign(e_vel + e_def) || 1;
           const e_tid = Math.max(0, zt ?? 0) * pol;
-          const e_bar = (ws*e_vel + wa*e_def + wg*e_grv + wt*e_tid) / wSum;
+          const wi_loc = (zi !== null && zi !== 0) ? wi : 0.0;
+          const wSum = Math.max(ws + wa + wt + wg + wi_loc, 0.01);
+          const e_bar = (ws*e_vel + wa*e_def + wg*e_grv + wt*e_tid + wi_loc*e_ins) / wSum;
           const sgn = Math.sign(e_bar) || 1;
           let agW = ws*(0.5+0.5*Math.tanh(e_vel*sgn*1.4)) + wa*(0.5+0.5*Math.tanh(e_def*sgn*1.4)) + wt*(0.5+0.5*Math.tanh(e_tid*sgn*1.4));
           if (wg > 0) agW += wg*(0.5+0.5*Math.tanh(e_grv*sgn*1.4));
+          if (wi_loc > 0) agW += wi_loc*(0.5+0.5*Math.tanh(e_ins*sgn*1.4));
           const conc = agW / wSum;
           const vdi = e_bar * (0.35 + 0.65 * conc) * (1.0 + 0.25 * Math.max(0, Math.min(3, zsc)));
           if (conc >= concMin) {
-            // Note cmapDiverging: negative = warm orange/red (VOID/CAVE), positive = cyan (DENSE/RIGID)
             const plotVal = -vdi;
             if (jointMode === 'rigid') { if (plotVal >= sigMin) rgba = cmapDiverging(plotVal / 1.8); }
             else if (jointMode === 'soft') { if (vdi >= sigMin) rgba = cmapDiverging(plotVal / 1.8); }
@@ -614,11 +651,28 @@ function renderActiveCanvas() {
 
   const op = parseFloat(document.getElementById('s-opacity').value);
   if (rasterOverlay) map.removeLayer(rasterOverlay);
-  if (activeLayer !== 'la_urban') {
+  const isInsar = (activeLayer === 'insar_hp' || activeLayer === 'insar_full');
+  if (activeLayer !== 'la_urban' && !isInsar) {
     rasterOverlay = L.imageOverlay(cvs.toDataURL(), [[g.lat_min, g.lon_min], [g.lat_max, g.lon_max]], { opacity: op, interactive: false }).addTo(map);
   }
   renderLaCanvas(op);
+  renderInsarOverlays(op);
   updateLegend();
+}
+
+function renderInsarOverlays(op) {
+  insarOverlays.forEach(ov => map.removeLayer(ov));
+  insarOverlays = [];
+  if (!INSAR_DATA) return;
+  if (activeLayer !== 'insar_hp' && activeLayer !== 'insar_full') return;
+  const field = (activeLayer === 'insar_hp') ? 'hp_png' : 'full_png';
+  // Stack statewide California 1024x1024 + native 100m LA & Ridgecrest patches!
+  ['ca_state', 'la_100m', 'ridgecrest_100m'].forEach(k => {
+    const p = INSAR_DATA.patches[k];
+    if (!p) return;
+    const ov = L.imageOverlay(p[field], p.bounds, { opacity: op, interactive: false }).addTo(map);
+    insarOverlays.push(ov);
+  });
 }
 
 function renderLaCanvas(op) {
@@ -657,6 +711,8 @@ function updateLegend() {
     m2_mm: ['GPS M₂ Body-Tide Residual', 'AMPLITUDE mm', hotG, '0.2 mm', '0.9 mm', '1.6+ mm'],
     grav_hp_mgal: ['60 km High-Pass Local Gravity', 'LOCAL mGal', divG, '-26 (Low-ρ Void/Basin)', '0', '+26 (Dense Intrusion)'],
     grav_mgal: ['NOAA 4 km Isostatic Gravity', 'FULL mGal', divG, '-45 (Basin/Caldera)', '0', '+45 (Rift/Ore Belt)'],
+    insar_hp: ['Sentinel-1 InSAR Local Bowls', '100 m HIGH-PASS mm', divG, '-120 mm (Local Bowl)', '0 mm', '+120 mm (Local Uplift)'],
+    insar_full: ['Sentinel-1 InSAR Vertical (2015–26)', 'TOTAL mm', divG, '-600 mm (Subsidence)', '0 mm', '+600 mm (Uplift)'],
     la_urban: ['LA Ambient Rayleigh Velocity', '1.8–7.1 s km/s', divG, '0.95 (Soft Basin)', '1.25', '1.55+ (Hard Rock)'],
   };
   const s = mapS[activeLayer] || mapS.joint;
@@ -913,7 +969,7 @@ async function loadRegion(key, doFly = true) {
   }
   REG = regionCache[key];
 
-  document.getElementById('reg-subtitle').textContent = `${REG.name} · Dual-Band Seismic + GPS M₂${REG.has_gravity ? ' + 4 km Gravity' : ''}`;
+  document.getElementById('reg-subtitle').textContent = `${REG.name} · Dual-Band Seismic + GPS M₂${REG.has_gravity ? ' + 4 km Gravity' : ''}${REG.has_insar ? ' + 100m InSAR' : ''}`;
   document.getElementById('st-quakes').textContent = REG.meta.n_quakes;
   document.getElementById('st-rays').textContent = REG.meta.n_raypaths.toLocaleString();
   document.getElementById('st-gps').textContent = REG.meta.n_gps_stations;
@@ -922,6 +978,7 @@ async function loadRegion(key, doFly = true) {
   document.getElementById('btn-grav-hp').classList.toggle('disabled', !REG.has_gravity);
   document.getElementById('btn-grav-full').classList.toggle('disabled', !REG.has_gravity);
   document.getElementById('row-w-grav').style.display = REG.has_gravity ? 'block' : 'none';
+  document.getElementById('row-w-insar').style.display = REG.has_insar ? 'block' : 'none';
   if (!REG.has_gravity && (activeLayer === 'grav_mgal' || activeLayer === 'grav_hp_mgal')) {
     activeLayer = 'joint';
     document.querySelectorAll('.layer-btn').forEach(b => b.classList.toggle('active', b.dataset.layer === 'joint'));
@@ -974,6 +1031,25 @@ async function loadRegion(key, doFly = true) {
   if (doFly) map.flyTo(REG.center, REG.default_zoom, { duration: 1.0 });
   renderActiveCanvas();
   showTargetsList();
+}
+
+function inspectInsarBowl(b) {
+  document.getElementById('drawer-title').textContent = `ORBITAL InSAR · ${b.id}`;
+  document.getElementById('inspector-body').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <span style="font-family:var(--mono);color:var(--muted);">${b.lat.toFixed(5)}°, ${b.lon.toFixed(5)}°</span>
+      <span class="badge badge-soft">SUBSIDENCE BOWL</span>
+    </div>
+    <div class="kv-grid">
+      <div class="kv"><div class="kv-k">High-Pass Local Bowl</div><div class="kv-v" style="color:#ff7a4c;">${b.hp_mm} mm</div></div>
+      <div class="kv"><div class="kv-k">Total Vertical (2015–26)</div><div class="kv-v">${b.total_mm} mm</div></div>
+      <div class="kv"><div class="kv-k">Mean Vertical Rate</div><div class="kv-v">${b.rate_mmyr} mm/yr</div></div>
+      <div class="kv"><div class="kv-k">Orbital Pixel Scale</div><div class="kv-v" style="color:var(--cyan);">~100 m</div></div>
+    </div>
+    <div class="res-box">
+      <b>Sentinel-1 Orbital Radar Deflection (CA DWR / TRE ALTAMIRA):</b> Isolated by removing regional background slope with a high-pass filter. Localized downward bowls reveal differential compaction, fault-bounded blocks, subsurface extraction, or shallow cavity flexure — directly from orbit without ground sensors.
+    </div>
+  `;
 }
 
 async function init() {
@@ -1053,6 +1129,19 @@ async function init() {
       .addTo(grpDas);
   });
 
+  const insarRes = await fetch('insar_manifest.json');
+  INSAR_DATA = await insarRes.json();
+  INSAR_DATA.bowls.forEach(b => {
+    const icon = L.divIcon({
+      className: 'target-icon', iconSize: [58, 36], iconAnchor: [29, 13],
+      html: `<div class="target-ring soft" style="border-color:#ff944d;width:20px;height:20px;"><div class="target-dot"></div></div><div style="color:#ffae70;font-size:9px;">${b.id}</div>`
+    });
+    L.marker([b.lat, b.lon], { icon })
+      .bindTooltip(`<b>${b.id} · 100m Orbital Sentinel-1 InSAR Bowl</b><br/>Local High-Pass: <b>${b.hp_mm} mm</b> · Total (2015–26): ${b.total_mm} mm (${b.rate_mmyr} mm/yr)`)
+      .on('click', () => inspectInsarBowl(b))
+      .addTo(grpInsarBowls);
+  });
+
   await loadRegion('conus', false);
 }
 
@@ -1069,8 +1158,8 @@ document.getElementById('btn-la-jump').addEventListener('click', async () => {
 });
 document.getElementById('btn-das-jump').addEventListener('click', async () => {
   if (activeRegion !== 'california') await loadRegion('california', false);
-  setActiveLayer('grav_hp_mgal');
-  map.flyTo([35.651, -117.715], 13, { duration: 1.0 });
+  setActiveLayer('insar_full');
+  map.flyTo([35.651, -117.715], 12, { duration: 1.0 });
   showDasOverview();
 });
 document.getElementById('btn-iv-jump').addEventListener('click', async () => {
@@ -1078,6 +1167,19 @@ document.getElementById('btn-iv-jump').addEventListener('click', async () => {
   setActiveLayer('grav_hp_mgal');
   map.flyTo([32.990, -115.535], 11, { duration: 1.0 });
   showImperialOverview();
+});
+document.getElementById('btn-insar-jump').addEventListener('click', async () => {
+  if (activeRegion !== 'california') await loadRegion('california', false);
+  setActiveLayer('insar_hp');
+  document.getElementById('chk-tunnels').checked = true;
+  document.getElementById('chk-insar-bowls').checked = true;
+  if (!map.hasLayer(grpTunnels)) map.addLayer(grpTunnels);
+  if (!map.hasLayer(grpInsarBowls)) map.addLayer(grpInsarBowls);
+  map.flyTo([34.02, -118.25], 11, { duration: 1.0 });
+  if (INSAR_DATA && INSAR_DATA.bowls && INSAR_DATA.bowls.length) {
+    const laFirst = INSAR_DATA.bowls.find(b => b.id.startsWith('LA-SAR')) || INSAR_DATA.bowls[0];
+    inspectInsarBowl(laFirst);
+  }
 });
 
 document.querySelectorAll('.layer-btn').forEach(b => b.addEventListener('click', () => setActiveLayer(b.dataset.layer)));
@@ -1087,7 +1189,7 @@ document.querySelectorAll('.pill').forEach(p => p.addEventListener('click', () =
   renderActiveCanvas();
 }));
 
-[['w-speed','v-ws'], ['w-amp','v-wa'], ['w-tide','v-wt'], ['w-grav','v-wg']].forEach(([id, vid]) => {
+[['w-speed','v-ws'], ['w-amp','v-wa'], ['w-tide','v-wt'], ['w-grav','v-wg'], ['w-insar','v-wi']].forEach(([id, vid]) => {
   document.getElementById(id).addEventListener('input', e => {
     document.getElementById(vid).textContent = parseFloat(e.target.value).toFixed(2);
     renderActiveCanvas();
@@ -1109,7 +1211,8 @@ document.getElementById('s-conc').addEventListener('input', e => {
 [
   ['chk-targets', grpTargets], ['chk-landmarks', grpLandmarks],
   ['chk-seis', grpSeis], ['chk-gps', grpGps],
-  ['chk-tunnels', grpTunnels], ['chk-rays', grpRays]
+  ['chk-tunnels', grpTunnels], ['chk-rays', grpRays],
+  ['chk-das', grpDas], ['chk-insar-bowls', grpInsarBowls]
 ].forEach(([id, grp]) => {
   document.getElementById(id).addEventListener('change', e => {
     if (e.target.checked) map.addLayer(grp); else map.removeLayer(grp);
@@ -1127,12 +1230,12 @@ def serve_explorer(port: int = 8765) -> None:
     handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(*a, directory=str(EXPLORER_DIR), **kw)
     socketserver.TCPServer.allow_reuse_address = True
     with socketserver.TCPServer(("127.0.0.1", port), handler) as httpd:
-        print(f"HOTBOD v0.3 Explorer live at http://127.0.0.1:{port}  (Ctrl+C to stop)", flush=True)
+        print(f"HOTBOD v0.6 Explorer live at http://127.0.0.1:{port}  (Ctrl+C to stop)", flush=True)
         httpd.serve_forever()
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Build & serve the HOTBOD v0.3 Multi-Region Explorer")
+    ap = argparse.ArgumentParser(description="Build & serve the HOTBOD v0.6 Multi-Region + DAS + Sentinel-1 InSAR Explorer")
     ap.add_argument("--regions", nargs="+", default=["conus", "california", "germany", "china"], choices=list(REGIONS.keys()))
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--build-only", action="store_true")
