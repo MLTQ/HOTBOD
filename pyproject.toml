@@ -5,6 +5,7 @@ description = "HOTBOD: Whole-Earth Motion Amplification, Solid Earth Body Tide R
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "h5py>=3.12",
     "matplotlib>=3.9",
     "moderngl>=5.11",
     "numpy>=2.0",
@@ -23,6 +24,7 @@ hotbod-conus = "hotbod.conus_tide_gravity:main"
 hotbod-urban = "hotbod.ambient_noise:main"
 hotbod-regions = "hotbod.regional_engine:main"
 hotbod-das = "hotbod.das_ridgecrest:main"
+hotbod-imperial-das = "hotbod.das_imperial:main"
 hotbod-explorer = "hotbod.explorer:main"
 
 [build-system]

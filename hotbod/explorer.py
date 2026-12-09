@@ -26,7 +26,9 @@ from typing import Any
 import numpy as np
 
 from .ambient_noise import run_la_ambient_noise
+from .das_imperial import process_imperial_valley_das
 from .das_ridgecrest import fetch_ridgecrest_das
+from .fusion_metric import compute_fused_void_index
 from .geo import OUTPUT_DIR
 from .regional_engine import REGIONS, solve_region
 
@@ -60,6 +62,21 @@ def export_region_json(region_key: str) -> dict[str, Any]:
     targets = json.loads(str(sol["targets_json"]))
     landmarks = json.loads(str(sol["landmarks_json"]))
 
+    # Compute unified HOTBOD Fused Void & Deflection Error Index (VDI) + Multi-Modal Concordance C(x)
+    vdi_grid, conc_grid = compute_fused_void_index(
+        sol["z_speed"].astype(np.float32),
+        sol["z_amp"].astype(np.float32),
+        sol["z_tide"].astype(np.float32),
+        sol["z_scatter"].astype(np.float32),
+        sol["z_grav"].astype(np.float32) if has_grav else None,
+    )
+    # Enrich targets with concordance % and VDI polarity
+    for t in targets:
+        gi = int(np.clip(round((t["lat"] - glat_1d[0]) / (glat_1d[1] - glat_1d[0])), 0, len(glat_1d) - 1))
+        gj = int(np.clip(round((t["lon"] - glon_1d[0]) / (glon_1d[1] - glon_1d[0])), 0, len(glon_1d) - 1))
+        t["vdi"] = round(float(vdi_grid[gi, gj]), 2)
+        t["concordance"] = round(float(conc_grid[gi, gj]) * 100.0, 0)
+
     payload = {
         "key": region_key,
         "name": spec.name,
@@ -82,6 +99,8 @@ def export_region_json(region_key: str) -> dict[str, Any]:
             "lon_max": float(glon_1d[-1]),
             "rows": int(len(glat_1d)),
             "cols": int(len(glon_1d)),
+            "vdi": pack_grid(vdi_grid, cov_mask, 2),
+            "concordance": pack_grid(conc_grid, cov_mask, 2),
             "dc_pct": pack_grid(sol["dc_med"], cov_mask, 2),
             "sh_dc_pct": pack_grid(sol["sh_dc_med"], cov_mask, 2),
             "crust_slice": pack_grid(sol["crust_slice"], cov_mask, 2),
@@ -146,9 +165,21 @@ def build_explorer_bundle(regions: list[str] | None = None) -> Path:
     }
     (EXPLORER_DIR / "das_ridgecrest.json").write_text(json.dumps(das_payload, separators=(",", ":")), encoding="utf-8")
 
+    # Export real LBNL Imperial Valley 4m-native Dark-Fiber DAS dataset
+    iv = process_imperial_valley_das(ch_stride=4)
+    iv_payload = {
+        "dx_m": float(iv["dx_m"]),
+        "native_dx_m": float(iv["native_dx_m"]),
+        "length_km": float(iv["length_km"]),
+        "n_channels": int(iv["n_channels"]),
+        "channels": json.loads(str(iv["channels_json"])),
+        "targets": json.loads(str(iv["targets_json"])),
+    }
+    (EXPLORER_DIR / "das_imperial.json").write_text(json.dumps(iv_payload, separators=(",", ":")), encoding="utf-8")
+
     (EXPLORER_DIR / "manifest.json").write_text(json.dumps({"regions": manifest_regions}, indent=2), encoding="utf-8")
     (EXPLORER_DIR / "index.html").write_text(INDEX_HTML, encoding="utf-8")
-    print(f"HOTBOD v0.4 Multi-Region + Dark-Fiber DAS Explorer built at {EXPLORER_DIR / 'index.html'}")
+    print(f"HOTBOD v0.5 Multi-Region + Dual Dark-Fiber DAS + Fused VDI Explorer built at {EXPLORER_DIR / 'index.html'}")
     return EXPLORER_DIR
 
 
@@ -157,7 +188,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>HOTBOD v0.4 · Multi-Region + 16m Dark-Fiber DAS Explorer</title>
+<title>HOTBOD v0.5 · Unified Fused Deflection Error &amp; Dual Dark-Fiber DAS Explorer</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -339,16 +370,17 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
 <div id="region-bar" class="panel">
   <button class="reg-btn active" data-region="conus">USA (CONUS)</button>
-  <button class="reg-btn" data-region="california" style="color:#6ceeff;border-color:rgba(62,226,255,0.45);">CALIFORNIA ULTRA-HD</button>
+  <button class="reg-btn" data-region="california" style="color:#6ceeff;border-color:rgba(62,226,255,0.45);">CALIFORNIA HD</button>
   <button class="reg-btn" data-region="germany">GERMANY / EU</button>
   <button class="reg-btn" data-region="china">CHINA / E. ASIA</button>
   <button class="reg-btn" id="btn-la-jump" style="color:#ffe14d;border-color:rgba(255,225,77,0.4);">LA SUBWAY</button>
   <button class="reg-btn" id="btn-das-jump" style="color:#ff78b8;border-color:rgba(244,92,160,0.55);">RIDGECREST 16m DAS</button>
+  <button class="reg-btn" id="btn-iv-jump" style="color:#52f2b4;border-color:rgba(66,232,156,0.55);">IMPERIAL 4m DAS</button>
 </div>
 
 <div id="left-dock" class="panel">
   <div class="dock-header">
-    <div class="brand">HOT<span>BOD</span> <span style="font-size:11px;color:var(--cyan);font-weight:600;">v0.4</span></div>
+    <div class="brand">HOT<span>BOD</span> <span style="font-size:11px;color:var(--cyan);font-weight:600;">v0.5</span></div>
     <div class="subtitle" id="reg-subtitle">Loading high-fidelity multi-region data...</div>
     <div class="stats-row">
       <div class="stat-chip"><div class="stat-val" id="st-quakes">--</div><div class="stat-lbl">Quakes</div></div>
@@ -360,7 +392,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
   <div class="dock-scroll">
     <div class="sec-title">Primary Geophysical Layer</div>
     <button class="layer-btn active" data-layer="joint">
-      <span class="layer-name">HOTBOD Joint Anomaly Index</span><span class="layer-tag">FUSED Z</span>
+      <span class="layer-name">Fused Void &amp; Deflection Index</span><span class="layer-tag">VDI · CONCORD</span>
     </button>
     <button class="layer-btn" data-layer="sh_dc_pct">
       <span class="layer-name">Shallow Crust Speed (18–40 s)</span><span class="layer-tag">10–30 km %</span>
@@ -415,14 +447,18 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="sec-title">Display &amp; Confidence Gate</div>
+    <div class="sec-title">Display &amp; Concordance Gate</div>
     <div class="slider-row">
       <div class="slider-hdr"><span>Layer Opacity</span><span class="val" id="v-op">78%</span></div>
       <input type="range" id="s-opacity" min="0.15" max="1" step="0.05" value="0.78" />
     </div>
     <div class="slider-row">
-      <div class="slider-hdr"><span>Min Anomaly Threshold (|z| or σ)</span><span class="val" id="v-sig">0.0 σ</span></div>
+      <div class="slider-hdr"><span>Min Anomaly Threshold (|VDI| or σ)</span><span class="val" id="v-sig">0.0 σ</span></div>
       <input type="range" id="s-sigma" min="0" max="2.5" step="0.1" value="0.0" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-hdr"><span>Min Multi-Modal Concordance</span><span class="val" id="v-conc">0%</span></div>
+      <input type="range" id="s-conc" min="0" max="85" step="5" value="0" />
     </div>
 
     <div class="sec-title">Targets, Sensors &amp; Ground Truth</div>
@@ -455,6 +491,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 const regionCache = {};
 let LA_DATA = null;
 let DAS_DATA = null;
+let IV_DATA = null;
 let REG = null;
 let activeRegion = 'conus';
 let activeLayer = 'joint';
@@ -514,6 +551,7 @@ function renderActiveCanvas() {
   const wg = REG.has_gravity ? parseFloat(document.getElementById('w-grav').value) : 0.0;
   const wSum = Math.max(ws + wa + wt + wg, 0.01);
   const sigMin = parseFloat(document.getElementById('s-sigma').value);
+  const concMin = parseFloat(document.getElementById('s-conc').value) / 100.0;
 
   for (let r = 0; r < rows; r++) {
     const srcR = rows - 1 - r;
@@ -522,11 +560,26 @@ function renderActiveCanvas() {
       if (activeLayer === 'joint') {
         const zs = g.z_speed[srcR][c], za = g.z_amp[srcR][c], zt = g.z_tide[srcR][c];
         const zg = g.z_grav ? g.z_grav[srcR][c] : null;
+        const zsc = g.z_scatter[srcR][c] ?? 0;
         if (zs !== null || zg !== null) {
-          const sc = (ws*(zs??0) - wa*(za??0) + wg*(zg??0) + wt*(zt??0)*0.45) / wSum;
-          if (jointMode === 'rigid') { if (sc >= sigMin) rgba = cmapDiverging(sc / 2.0); }
-          else if (jointMode === 'soft') { if (-sc >= sigMin) rgba = cmapDiverging(sc / 2.0); }
-          else { if (Math.abs(sc) >= sigMin) rgba = cmapDiverging(sc / 2.0); }
+          // Real-time concordance-gated Fused Deflection Error (VDI):
+          // Positive e = CAVE / VOID / SOFT (-speed, +amp, -grav, +tide)
+          const e_vel = -(zs ?? 0), e_def = (za ?? 0), e_grv = -(zg ?? 0);
+          const pol = Math.sign(e_vel + e_def) || 1;
+          const e_tid = Math.max(0, zt ?? 0) * pol;
+          const e_bar = (ws*e_vel + wa*e_def + wg*e_grv + wt*e_tid) / wSum;
+          const sgn = Math.sign(e_bar) || 1;
+          let agW = ws*(0.5+0.5*Math.tanh(e_vel*sgn*1.4)) + wa*(0.5+0.5*Math.tanh(e_def*sgn*1.4)) + wt*(0.5+0.5*Math.tanh(e_tid*sgn*1.4));
+          if (wg > 0) agW += wg*(0.5+0.5*Math.tanh(e_grv*sgn*1.4));
+          const conc = agW / wSum;
+          const vdi = e_bar * (0.35 + 0.65 * conc) * (1.0 + 0.25 * Math.max(0, Math.min(3, zsc)));
+          if (conc >= concMin) {
+            // Note cmapDiverging: negative = warm orange/red (VOID/CAVE), positive = cyan (DENSE/RIGID)
+            const plotVal = -vdi;
+            if (jointMode === 'rigid') { if (plotVal >= sigMin) rgba = cmapDiverging(plotVal / 1.8); }
+            else if (jointMode === 'soft') { if (vdi >= sigMin) rgba = cmapDiverging(plotVal / 1.8); }
+            else { if (Math.abs(vdi) >= sigMin) rgba = cmapDiverging(plotVal / 1.8); }
+          }
         }
       } else if (activeLayer === 'dc_pct') {
         const v = g.dc_pct[srcR][c], ts = Math.abs(g.dc_tstat[srcR][c] ?? 0);
@@ -794,6 +847,38 @@ function showDasOverview() {
   inspectDasChannel(best);
 }
 
+function inspectImperialChannel(ch) {
+  document.getElementById('drawer-title').textContent = `4m IMPERIAL DAS · CH ${ch.ch}`;
+  document.getElementById('inspector-body').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <span style="font-family:var(--mono);color:var(--muted);">${ch.lat.toFixed(5)}°, ${ch.lon.toFixed(5)}° · ${(ch.dist_m/1000).toFixed(2)} km</span>
+      <span class="badge ${ch.vdi >= 0.4 ? 'badge-soft' : 'badge-rigid'}">VDI ${ch.vdi>=0?'+':''}${ch.vdi}σ · ${ch.concordance}% AGREE</span>
+    </div>
+    <div class="kv-grid">
+      <div class="kv"><div class="kv-k">15–38 Hz (5–25m Shallow!)</div><div class="kv-v" style="color:#ff6fb4;">${ch.hf_db>=0?'+':''}${ch.hf_db} dB</div></div>
+      <div class="kv"><div class="kv-k">6–15 Hz (20–60m Depth)</div><div class="kv-v" style="color:#ffb84d;">${ch.mf_db>=0?'+':''}${ch.mf_db} dB</div></div>
+      <div class="kv"><div class="kv-k">2D f-k Back-Scatter</div><div class="kv-v" style="color:#52f2b4;">${ch.fk_back}</div></div>
+      <div class="kv"><div class="kv-k">Lateral Incoherence</div><div class="kv-v">${ch.scatter}</div></div>
+    </div>
+    <div class="sec-title" style="margin-top:6px;">Real 500 Hz Silixa iDAS Strain (Brawley EQ, 6–15 Hz)</div>
+    <canvas id="das-wave-canvas" style="width:100%;height:96px;display:block;background:rgba(8,14,24,0.85);border:1px solid var(--border);border-radius:7px;"></canvas>
+    <div class="sec-title" style="margin-top:8px;">Full 27.4 km Imperial Valley 4m Wavefield &amp; Fused VDI</div>
+    <a href="imperial_das_waterfall.png" target="_blank" title="Open full-resolution Imperial Valley DAS waterfall">
+      <img src="imperial_das_waterfall.png" style="width:100%;border-radius:7px;border:1px solid var(--border);margin-top:3px;" />
+    </a>
+    <div class="res-box">
+      <b>LBNL 4m Dark-Fiber Void &amp; Conduit Physics:</b> 6,912 native channels (4 m spacing, 500 Hz) across 27.4 km from Calipatria → Brawley → Imperial. Fuses <b>15–38 Hz</b> shallow resonance (λ ≈ 5–25 m), <b>HF−LF depth ratio</b>, <b>2D f-k back-scattering</b>, and <b>lateral incoherence</b> into one concordance-gated VDI score.
+    </div>
+  `;
+  requestAnimationFrame(() => drawDasWaveform(ch.wave));
+}
+
+function showImperialOverview() {
+  if (!IV_DATA) return;
+  const best = IV_DATA.channels.reduce((a, b) => (b.vdi > a.vdi ? b : a), IV_DATA.channels[0]);
+  inspectImperialChannel(best);
+}
+
 function showTargetsList() {
   if (!REG) return;
   document.getElementById('drawer-title').textContent = `Cued Targets · ${REG.name}`;
@@ -801,14 +886,14 @@ function showTargetsList() {
     <div class="anom-card" onclick="flyTarget('${t.id}')">
       <div class="anom-top">
         <span class="anom-code">◎ ${t.id} <span style="color:var(--muted);font-weight:400;">(${t.lat.toFixed(1)}°, ${t.lon.toFixed(1)}°)</span></span>
-        <span class="badge ${t.score>=0?'badge-rigid':'badge-soft'}">${t.kind} ${t.score>=0?'+':''}${t.score}σ</span>
+        <span class="badge ${t.score>=0?'badge-rigid':'badge-soft'}">${t.kind} ${t.concordance ? t.concordance+'%' : ''}</span>
       </div>
-      <div class="anom-sub">Shal ${t.dc_shallow_pct>=0?'+':''}${t.dc_shallow_pct}% · Deep ${t.dc_deep_pct>=0?'+':''}${t.dc_deep_pct}% · Amp ${t.amp_db>=0?'+':''}${t.amp_db} dB · M₂ ${t.m2_mm} mm${t.grav_hp_mgal!==null?` · Δg ${t.grav_hp_mgal>=0?'+':''}${t.grav_hp_mgal}`:''}</div>
+      <div class="anom-sub">VDI ${t.vdi>=0?'+':''}${t.vdi}σ · Shal ${t.dc_shallow_pct>=0?'+':''}${t.dc_shallow_pct}% · Amp ${t.amp_db>=0?'+':''}${t.amp_db} dB · M₂ ${t.m2_mm} mm${t.grav_hp_mgal!==null?` · Δg ${t.grav_hp_mgal>=0?'+':''}${t.grav_hp_mgal}`:''}</div>
       ${t.nearest_ref ? `<div class="anom-ref">▸ ${t.nearest_ref}</div>` : ''}
     </div>
   `).join('');
   document.getElementById('inspector-body').innerHTML =
-    `<div style="font-size:10.8px;color:var(--muted);margin-bottom:7px;">Automatically cued 2D multi-modal anomaly peaks. Click any target reticle or sensor pin to inspect its full dossier.</div>` + cards;
+    `<div style="font-size:10.8px;color:var(--muted);margin-bottom:7px;">Concordance-gated multi-modal anomaly targets (+VDI = Cave/Void/Soft, −VDI = Dense/Rigid). Click any target or sensor pin to inspect.</div>` + cards;
 }
 
 function flyTarget(tid) {
@@ -942,6 +1027,32 @@ async function init() {
       .addTo(grpDas);
   });
 
+  const ivRes = await fetch('das_imperial.json');
+  IV_DATA = await ivRes.json();
+  const ivc = IV_DATA.channels;
+  for (let i = 0; i < ivc.length - 1; i++) {
+    const c0 = ivc[i], c1 = ivc[i + 1];
+    const z = c0.vdi;
+    const col = z > 0.7 ? '#ff4da6' : (z > 0.25 ? '#ffa64d' : (z < -0.35 ? '#3ee2ff' : '#52e8a8'));
+    L.polyline([[c0.lat, c0.lon], [c1.lat, c1.lon]], { color: col, weight: 6, opacity: 0.92 })
+      .bindTooltip(`<b>4m Imperial DAS Ch ${c0.ch}</b> (${(c0.dist_m/1000).toFixed(2)} km)<br/>VDI: ${z>=0?'+':''}${z}σ (${c0.concordance}% agree) · 15–38 Hz: ${c0.hf_db>=0?'+':''}${c0.hf_db} dB · f-k: ${c0.fk_back}`)
+      .on('click', () => inspectImperialChannel(c0))
+      .addTo(grpDas);
+  }
+  IV_DATA.targets.forEach(t => {
+    const icon = L.divIcon({
+      className: 'target-icon', iconSize: [52, 38], iconAnchor: [26, 14],
+      html: `<div class="target-ring soft" style="border-color:#52f2b4;"><div class="target-dot"></div></div><div style="color:#72f8c4">${t.id}</div>`
+    });
+    L.marker([t.lat, t.lon], { icon })
+      .bindTooltip(`<b>${t.id} (4m DAS FUSED VDI)</b><br/>${(t.dist_m/1000).toFixed(2)} km · VDI +${t.vdi}σ (${t.concordance}% agree) · 15–38 Hz ${t.hf_db>=0?'+':''}${t.hf_db} dB`)
+      .on('click', () => {
+        const nearest = ivc.reduce((a, b) => Math.abs(b.dist_m - t.dist_m) < Math.abs(a.dist_m - t.dist_m) ? b : a, ivc[0]);
+        inspectImperialChannel(nearest);
+      })
+      .addTo(grpDas);
+  });
+
   await loadRegion('conus', false);
 }
 
@@ -961,6 +1072,12 @@ document.getElementById('btn-das-jump').addEventListener('click', async () => {
   setActiveLayer('grav_hp_mgal');
   map.flyTo([35.651, -117.715], 13, { duration: 1.0 });
   showDasOverview();
+});
+document.getElementById('btn-iv-jump').addEventListener('click', async () => {
+  if (activeRegion !== 'california') await loadRegion('california', false);
+  setActiveLayer('grav_hp_mgal');
+  map.flyTo([32.990, -115.535], 11, { duration: 1.0 });
+  showImperialOverview();
 });
 
 document.querySelectorAll('.layer-btn').forEach(b => b.addEventListener('click', () => setActiveLayer(b.dataset.layer)));
@@ -982,6 +1099,10 @@ document.getElementById('s-opacity').addEventListener('input', e => {
 });
 document.getElementById('s-sigma').addEventListener('input', e => {
   document.getElementById('v-sig').textContent = parseFloat(e.target.value).toFixed(1) + ' σ';
+  renderActiveCanvas();
+});
+document.getElementById('s-conc').addEventListener('input', e => {
+  document.getElementById('v-conc').textContent = parseInt(e.target.value, 10) + '%';
   renderActiveCanvas();
 });
 

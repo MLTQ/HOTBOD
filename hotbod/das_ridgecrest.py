@@ -38,6 +38,8 @@ import numpy as np
 import requests
 from scipy import ndimage, signal
 
+from .das_imperial import compute_fk_backscatter
+from .fusion_metric import compute_das_void_index
 from .geo import DATA_DIR, OUTPUT_DIR
 
 BASE_URL = "https://scedc-pds.s3.us-west-2.amazonaws.com/Ridgecrest_DAS"
@@ -171,14 +173,13 @@ def fetch_ridgecrest_das(stride: int = 2) -> dict[str, Any]:
     # Smooth slightly over ~48 m to suppress single-channel cable slack
     scatter_sm = ndimage.gaussian_filter1d(scatter, sigma=1.5).astype(np.float32)
 
-    # Combined meter-scale shallow anomaly score (high 8-18 Hz resonance + high lateral scattering!)
-    hf_z = (band_db["hf"] - float(np.median(band_db["hf"]))) / (float(np.std(band_db["hf"])) + 1e-6)
-    sc_z = (scatter_sm - float(np.median(scatter_sm))) / (float(np.std(scatter_sm)) + 1e-6)
-    anom_z = (0.55 * hf_z + 0.45 * sc_z).astype(np.float32)
+    # 2D f-k back-scattering + unified HOTBOD Fused DAS Void & Discontinuity Deflection Index!
+    fk_back = compute_fk_backscatter(wave[:, s0:s1], dx_m=dx_m, fs=FS)
+    anom_z, conc = compute_das_void_index(band_db["hf"], band_db["mf"], band_db["lf"], fk_back, scatter_sm)
 
     # Detect top 6 localized meter-scale anomalies along the 9.2 km cable (separated by >= 400 m)
     anom_sm = ndimage.gaussian_filter1d(anom_z, sigma=2.0)
-    loc_pk = (anom_sm == ndimage.maximum_filter1d(anom_sm, size=13)) & (anom_sm >= 0.65)
+    loc_pk = (anom_sm == ndimage.maximum_filter1d(anom_sm, size=13)) & (anom_sm >= 0.70)
     pk_idxs = np.where(loc_pk)[0]
     pk_idxs = pk_idxs[np.argsort(-anom_sm[pk_idxs])]
 
@@ -196,9 +197,11 @@ def fetch_ridgecrest_das(stride: int = 2) -> dict[str, Any]:
             "lat": round(float(lats[idx]), 6),
             "lon": round(float(lons[idx]), 6),
             "anom_z": round(float(anom_sm[idx]), 2),
+            "concordance": round(float(conc[idx]) * 100.0, 0),
             "hf_db": round(float(band_db["hf"][idx]), 2),
             "mf_db": round(float(band_db["mf"][idx]), 2),
             "lf_db": round(float(band_db["lf"][idx]), 2),
+            "fk_back": round(float(fk_back[idx]), 3),
             "scatter": round(float(scatter_sm[idx]), 3),
         })
 
