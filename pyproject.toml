@@ -1,0 +1,24 @@
+[project]
+name = "hotbod"
+version = "0.1.0"
+description = "HOTBOD: Whole-Earth Motion Amplification, Solid Earth Body Tide Residuals, and Seismic Subsurface Anomaly Detection"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.9",
+    "moderngl>=5.11",
+    "numpy>=2.0",
+    "pillow>=10.4",
+    "pymseed>=1.1",
+    "requests>=2.32",
+    "scipy>=1.14",
+]
+
+[project.scripts]
+hotbod-tide = "hotbod.body_tide:main"
+hotbod-tomo = "hotbod.seismic_tomo:main"
+hotbod-quake = "hotbod.seismic_global:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

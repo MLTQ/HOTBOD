@@ -1,0 +1,12 @@
+data/
+output/
+cache/
+.venv/
+__pycache__/
+*.pyc
+*.mp4
+*.npz
+*.npy
+*.mseed
+*.zip
+.DS_Store
